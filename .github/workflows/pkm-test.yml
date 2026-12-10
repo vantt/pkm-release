@@ -47,7 +47,7 @@ jobs:
           token: ${{ secrets.PKM_READ_TOKEN }}
           path: pkm-src
           persist-credentials: false
-      # Windows: ONNX Runtime CRT tĩnh dựng từ cache của ort-build-win, không cần nguồn onnxruntime (ort-win-cached).
+      # Windows: ONNX Runtime CRT tĩnh tải từ release ort-win-mt-<tag> (ort-win-cached; asset không hết hạn như cache).
       - uses: ./.github/actions/ort-win-cached
         if: runner.os == 'Windows'
       - name: cargo test

@@ -1,45 +1,33 @@
 name: ort-win-cached
 description: >-
-  Like ort-win, without the onnxruntime source: the cached build tree of ort-build-win (static CRT) already holds the
-  re2 sources, so re2 is compiled directly with cl /MT, then every static library is combined into one onnxruntime.lib;
-  sets ORT_LIB_LOCATION. For when microsoft/onnxruntime cannot be cloned.
+  Static-CRT onnxruntime.lib (win-x64, /MT) for pkm.exe, without the onnxruntime source: downloads the asset that
+  ort-win-lib-release published from the ort-build-win tree, checks its sha256 and sets ORT_LIB_LOCATION.
+  A release asset does not expire; the Actions cache of ort-build-win is evicted after 7 days unused, and
+  microsoft/onnxruntime can no longer be cloned, so the cache cannot be rebuilt.
 inputs:
   ort_tag:
     default: v1.31.1
+  lib_sha256:
+    description: sha256 of onnxruntime.lib, from the release notes of ort-win-mt-<ort_tag>
+    default: c454c3b1cf119d683ff23ff5e3779432ddc0ec1887fcfe6363ebb078890bde10
 runs:
   using: composite
   steps:
-    - name: Create the build directory the cache restores into
-      shell: bash
-      run: mkdir -p "$RUNNER_TEMP/onnxruntime/build/Windows/Release"
-    - uses: actions/cache/restore@v4
-      with:
-        path: ${{ runner.temp }}/onnxruntime/build/Windows/Release
-        key: ort-win-mt-${{ inputs.ort_tag }}-v2
-        fail-on-cache-miss: true
-    - name: Compile re2 with the static CRT and combine onnxruntime.lib
+    - name: Download onnxruntime.lib (static CRT) from the ort-win-mt release
       shell: pwsh
+      env:
+        TAG: ${{ inputs.ort_tag }}
+        WANT: ${{ inputs.lib_sha256 }}
+        REPO: ${{ github.repository }}
       run: |
-        $B = "$env:RUNNER_TEMP\onnxruntime\build\Windows\Release"
-        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-        cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] } }
-        if (-not (Get-ChildItem -Recurse $B -Filter re2.lib)) {
-          $src = "$B\_deps\re2-src"
-          $abs = (Get-ChildItem "$B\_deps" -Directory -Filter 'abseil_cpp-src' | Select-Object -First 1).FullName
-          Write-Host "re2 src: $src; abseil: $abs"
-          $files = @(Get-ChildItem "$src\re2\*.cc" | Where-Object { $_.Name -notmatch '_test\.cc$|fuzz|testing' } | ForEach-Object { $_.FullName }) + @("$src\util\rune.cc", "$src\util\strutil.cc")
-          $obj = "$env:RUNNER_TEMP\re2obj"; New-Item -ItemType Directory -Force $obj | Out-Null
-          & cl.exe /nologo /c /MT /O2 /std:c++17 /EHsc /DNOMINMAX /DWIN32_LEAN_AND_MEAN /DUNICODE /D_UNICODE "/I$src" "/I$abs" "/Fo$obj\" @files
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory -Force "$B\_deps\re2-build\Release" | Out-Null
-          & lib.exe /nologo "/OUT:$B\_deps\re2-build\Release\re2.lib" (Get-ChildItem "$obj\*.obj" | ForEach-Object { $_.FullName })
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        }
-        $out = "$env:RUNNER_TEMP\ort-lib"; New-Item -ItemType Directory -Force $out | Out-Null
-        $libs = Get-ChildItem -Recurse $B -Filter *.lib | Where-Object {
-          $_.Name -notmatch '^(libprotobuf|libprotoc|libupb|mat|sqlite3_bundled|zlib_bundled|gtest|gmock|onnx_test|onnxruntime_providers_shared|.*test.*)\.lib$'
-        } | ForEach-Object { $_.FullName }
-        $libexe = Get-ChildItem -Recurse "$vs\VC\Tools\MSVC" -Filter lib.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
-        & $libexe.FullName /nologo /IGNORE:4006 /IGNORE:4221 "/OUT:$out\onnxruntime.lib" $libs
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        "ORT_LIB_LOCATION=$out" | Out-File -Append $env:GITHUB_ENV
+        $ver = $env:TAG.TrimStart('v')
+        $url = "https://github.com/$env:REPO/releases/download/ort-win-mt-$env:TAG/onnxruntime-win-x64-mt-$ver.zip"
+        $zip = "$env:RUNNER_TEMP\ort-win-mt.zip"
+        Invoke-WebRequest -Uri $url -OutFile $zip
+        $dir = "$env:RUNNER_TEMP\ort-win-mt"
+        Expand-Archive -Path $zip -DestinationPath $dir -Force
+        $lib = Get-ChildItem -Recurse $dir -Filter onnxruntime.lib | Select-Object -First 1
+        if (-not $lib) { Write-Error "onnxruntime.lib not in $url"; exit 1 }
+        $got = (Get-FileHash -Algorithm SHA256 $lib.FullName).Hash.ToLower()
+        if ($got -ne $env:WANT) { Write-Error "onnxruntime.lib sha256 $got, want $env:WANT"; exit 1 }
+        "ORT_LIB_LOCATION=$($lib.DirectoryName)" | Out-File -Append $env:GITHUB_ENV

@@ -1,5 +1,5 @@
 name: ort-win-lib-release
-# Publishes the static-CRT onnxruntime.lib (win-x64, /MT) that ort-win-cached combines from the cached ort-build-win tree,
+# Publishes the static-CRT onnxruntime.lib (win-x64, /MT) that ort-win-from-cache combines from the cached ort-build-win tree,
 # as a release asset, so other repos (vantt/momentell) can link ONNX Runtime with +crt-static without this repo's cache.
 # Actions caches are per repository and evicted after 7 days unused; a release asset is neither.
 # Consumers pin the sha256 printed in the release notes and set ORT_LIB_LOCATION to the unzipped folder.
@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/ort-win-cached
+      - uses: ./.github/actions/ort-win-from-cache
         with:
           ort_tag: ${{ inputs.ort_tag }}
       - name: Package onnxruntime.lib with licenses
@@ -60,7 +60,7 @@ jobs:
           @"
           onnxruntime.lib: ONNX Runtime $tag (https://github.com/microsoft/onnxruntime), CPU, x86_64-pc-windows-msvc,
           static CRT (/MT), every static library of the build combined into one file for ort-sys (ORT_LIB_LOCATION).
-          Built by ort-build-win of vantt/pkm-release; re2 compiled with cl /MT by ort-win-cached.
+          Built by ort-build-win of vantt/pkm-release; re2 compiled with cl /MT by ort-win-from-cache.
           Workflow run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID
           "@ | Out-File -Encoding utf8 "$pkg\README.txt"
           Get-ChildItem -Recurse $pkg | ForEach-Object { $_.FullName }
