@@ -47,7 +47,8 @@ jobs:
           want=$(cut -d' ' -f1 "$A.sha256")
           got=$(node -e "const c=require('crypto');process.stdout.write(c.createHash('sha256').update(require('fs').readFileSync(process.argv[1])).digest('hex'))" "$A")
           test "$want" = "$got"
-          if [ "${{ matrix.archive }}" = zip ]; then unzip -q "$A"; else tar xzf "$A"; fi
+          # windows-2025 không còn unzip: dùng bsdtar của Windows (đọc được zip).
+          if [ "${{ matrix.archive }}" = zip ]; then "$SYSTEMROOT/System32/tar.exe" -xf "$A"; else tar xzf "$A"; fi
           ls
       - name: OHS source and fixture
         run: |
@@ -63,6 +64,13 @@ jobs:
           TMPDIR="$RUNNER_TEMP/tmp" TEMP="$RUNNER_TEMP/tmp" TMP="$RUNNER_TEMP/tmp" node ohs-golden/eval/run-all.mjs \
             --bundle "$RUNNER_TEMP/ohs-$OHS_VERSION-${{ matrix.platform }}" \
             --ohs-repo "$RUNNER_TEMP/ohs" --otf "$RUNNER_TEMP/otf" --out out --label "$LABEL" --mode "${{ inputs.mode }}" --index "${{ inputs.index }}"
+      # ONNX Runtime chọn kernel theo AVX-512 (máy ảo cùng tên CPU có máy lộ, có máy không): ghi cờ, không chỉ tên CPU.
+      - name: CPU class
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $c = if ([System.Runtime.Intrinsics.X86.Avx512F]::IsSupported) { 'avx512f' } else { 'base' }
+          $c | Tee-Object -FilePath "out/$env:LABEL/cpu-class.txt"
       - name: Model files
         run: |
           cd ~/.cache/huggingface/Xenova/multilingual-e5-small
